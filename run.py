@@ -7,6 +7,8 @@ import webbrowser
 
 import uvicorn
 
+from app.main import app as fastapi_app
+
 
 def _pick_port(host: str, port: int) -> int:
     for candidate in range(port, port + 20):
@@ -40,7 +42,7 @@ def main() -> None:
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(local_url)).start()
 
-    uvicorn.run("app.main:app", host=args.host, port=port, log_level="info")
+    uvicorn.run(fastapi_app, host=args.host, port=port, log_level="info")
 
 
 if __name__ == "__main__":
