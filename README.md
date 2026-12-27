@@ -21,7 +21,7 @@
 | 后端 | Python 3.10+、FastAPI、Uvicorn |
 | 前端 | 原生 HTML / CSS / JavaScript（无前端构建依赖） |
 | 数据库 | SQLite（本地配置、字典、历史、日志）、SQL Server（K3Cloud 账套，经 ODBC 连接） |
-| 大模型 | 兼容 DeepSeek API 的 JSON 模式接口（默认 DeepSeek） |
+| 大模型 | 兼容 OpenAI Chat Completions 的 JSON 模式接口（支持 DeepSeek、Qwen Token Plan 等，默认 DeepSeek） |
 | SQL 解析 | sqlglot（T-SQL 方言） |
 | 密码与密钥 | PBKDF2 密码哈希、Fernet 加密敏感配置 |
 | 导出 | openpyxl（Excel）、CSV、浏览器打印 |
@@ -67,7 +67,7 @@ K3cloud_report/
 - Python 3.10 及以上
 - Windows 上需安装 SQL Server ODBC 驱动（如 `ODBC Driver 17/18 for SQL Server` 或旧版 `SQL Server` 驱动）
 - 可访问 K3Cloud 账套数据库的 SQL Server 连接
-- 一个兼容 DeepSeek 接口的大模型 API Key
+- 一个兼容 OpenAI 接口的大模型 API Key（支持 DeepSeek、Qwen Token Plan 等，默认 DeepSeek）
 
 ### 2. 安装依赖
 
@@ -99,7 +99,7 @@ python run.py --no-browser                    # 启动后不自动打开浏览�
 2. 管理员进入「系统配置」：
    - 先查看权限体检与数据库连接配置，录入 SQL Server 地址、数据库/账套实体和初始管理员数据库账号；保存后后台会尝试创建/校验专用只读账号并切换到只读连接。
    - 连接成功后数据库账号/密码输入框会自动锁定，仅保留「恢复」按钮可重新录入，避免误改。
-   - 配置大模型 API 地址、模型名称、温度与 API Key。
+   - 配置大模型 API 地址、模型名称、温度与 API Key（DeepSeek、Qwen Token Plan 等兼容接口均可，温度留空表示不发送该参数）。
 3. 进入「数据字典」，由管理员点击「刷新采集」，等待采集和 K3Cloud 中文说明补全完成。
 4. 进入「生成报表」，输入报表需求，检查日期字段澄清、口径确认方案后生成 SQL。
 5. 点击「确认并执行查询」，查看结果并可导出 Excel/CSV。
@@ -260,6 +260,25 @@ flowchart TD
 - 普通用户：生成/执行报表、导出、查看/检索当前账套字典、查看自己的运行日志。
 - 前端同时做导航隐藏、路由切换守卫与退出登录缓存清理，后端接口统一 `require_admin` 返回 403。
 
+### 14. 大模型接口兼容（DeepSeek / Qwen Token Plan）
+
+`llm.py` 通过 OpenAI 兼容的 `/chat/completions` 接口调用大模型，支持 DeepSeek 与 Qwen Token Plan 等兼容服务，配置界面可切换不同接口地址、模型与 API Key。
+
+常见配置示例：
+
+| 服务 | Base URL | 模型名称 | 说明 |
+| --- | --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` | 默认方式，支持 `temperature` 与 `response_format=json_object` |
+| Qwen Token Plan | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | `auto` | 使用 Token Plan 个人版 API Key，`auto` 模型会自动关闭思考模式并使用流式返回 |
+
+兼容要点：
+
+- `auto` 模型不发送 `temperature` 和 `response_format`，否则可能出现 `Invalid_parameter_error` 或 `Server disconnected without sending a response`。
+- `auto` 请求自动附加 `enable_thinking: false`、`reasoning_effort: "none"`，并使用流式接收 + 断线自动重试，避免推理模型思考时间过长导致网关断开；DeepSeek 等普通模型仍走原有非流式逻辑。
+- 非 `auto` 模型如果返回“不支持 temperature / response_format”，会自动去掉对应参数重试一次。
+- 若使用 Qwen Token Plan，请确保 Base URL 与 API Key 属于同一个平台/区域，混用会返回 `InvalidApiKey`。
+- 连接测试与生成共用同一套兼容逻辑；温度输入框允许留空。
+
 ## API 概览
 
 | 方法 | 路径 | 说明 |
@@ -309,6 +328,8 @@ flowchart TD
     - 用户实际执行时出现 `列名 'FCOMPUTEID' 无效`，进一步定位为 `T_MRP_COMPUTEBILL` 的批次字段实际是 `FID`，并加入严格字段校验与分步生成。
 11. **关联表发现与分步生成**：在生成前先扩展需求相关表并下发关系和字段；复杂需求先输出 2~6 步分步方案，再按步骤生成 SQL，降低长链路任务漂移。
 12. **运行日志页**：增加长查询阶段日志（连接、提交、执行、读取、完成），支持自动刷新、筛选、管理员清理；查询超时从 60 秒提升到可配置 600~1800 秒。
+13. **Qwen Token Plan 兼容**：Qwen `auto` 模型不支持 `temperature` 与 `response_format`，且长推理请求在非流式场景下约 60 秒会被网关断开；现已对 `auto` 自动关闭思考模式（`enable_thinking: false`、`reasoning_effort: none`）、改用流式返回并增加断线重试，同时不影响 DeepSeek 原有参数与行为。
+14. **多账套 MRP 规则与可读输出**：固化 MRP 数据来源与防重复规则、禁止报表输出内码、严格字段/CTE/临时表字段校验、关联表发现与分步生成，并支持 Windows 独立可执行程序打包（PyInstaller，无需服务器安装 Python）。
 
 ## 开发注意事项与经验总结
 
@@ -324,6 +345,7 @@ flowchart TD
 - **html datalist 会被当前输入内容过滤**：数据库实体选择这类固定枚举应使用标准 `<select>` 下拉框。
 - **前端权限不能只靠隐藏入口**：后端每个管理接口必须 `require_admin`，前端加路由守卫并在退出登录时清空用户与缓存状态。
 - **缓存规则版本要随提示词/校验升级**：否则旧的错误 SQL 或旧业务口径可能一直被缓存复用。
+- **Qwen Token Plan 与 DeepSeek 的接口差异**：Qwen `auto` 不接受 `temperature`、`response_format`，且长时间非流式请求容易被网关断开；统一在 `llm.py` 做参数适配、流式接收与重试，并保持 DeepSeek 参数不变。
 - **业务数据不落 SQLite、不进大模型**：查询结果只放进程内存缓存，SQLite 只存配置、字典、历史元信息、运行日志和生成缓存。
 - **默认账号与密钥必须修改/保护**：首次登录修改 `admin123`，公开仓库绝不能包含 `data/app.db` 与 `data/secret.key`。
 
