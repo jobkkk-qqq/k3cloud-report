@@ -1033,11 +1033,12 @@ function odbcForm() {
 }
 
 function llmForm() {
+  const rawTemp = $('cfg-llm-temp').value.trim();
   return {
     base_url: $('cfg-llm-base').value.trim(),
     model: $('cfg-llm-model').value.trim(),
     api_key: $('cfg-llm-key').value,
-    temperature: Number($('cfg-llm-temp').value || 0),
+    temperature: rawTemp === '' ? null : Number(rawTemp),
   };
 }
 
@@ -1091,7 +1092,7 @@ async function loadConfigTab() {
 
     $('cfg-llm-base').value = cfg.llm.base_url || '';
     $('cfg-llm-model').value = cfg.llm.model || '';
-    $('cfg-llm-temp').value = cfg.llm.temperature ?? 0;
+    $('cfg-llm-temp').value = cfg.llm.temperature == null ? '' : cfg.llm.temperature;
     $('cfg-llm-key').value = '';
     $('cfg-llm-key').placeholder = cfg.llm.has_api_key ? '已保存 Key，留空不修改' : '请输入 API Key';
 

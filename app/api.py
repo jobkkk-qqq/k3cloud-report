@@ -88,7 +88,7 @@ def llm_record_from_body(body: "LLMBody") -> dict:
     return {
         "base_url": (body.base_url or llm.DEFAULT_BASE_URL).strip(),
         "model": (body.model or llm.DEFAULT_MODEL).strip(),
-        "temperature": float(body.temperature) if body.temperature is not None else 0.0,
+        "temperature": float(body.temperature) if body.temperature is not None else None,
         "api_key_enc": security.encrypt_text(api_key) if api_key else "",
     }
 

@@ -252,7 +252,7 @@
       </div>
 
       <div class="card">
-        <h2>大模型 API（DeepSeek）</h2>
+        <h2>大模型 API（DeepSeek / Qwen 等兼容接口）</h2>
         <p class="muted">用于把报表需求翻译成 T-SQL。AI 只会收到数据字典（表结构），不会收到任何业务数据。</p>
         <div class="form-grid">
           <label>Base URL
@@ -264,8 +264,8 @@
           <label>API Key
             <input id="cfg-llm-key" type="password" placeholder="留空表示不修改已保存的 Key">
           </label>
-          <label>温度（0~1，越小越稳定）
-            <input id="cfg-llm-temp" type="number" min="0" max="1" step="0.1" value="0">
+          <label>温度（0~1，越小越稳定；留空表示不发送，auto 等模型自动忽略）
+            <input id="cfg-llm-temp" type="number" min="0" max="1" step="0.1" value="0" placeholder="留空可不发送">
           </label>
         </div>
         <div class="actions">
