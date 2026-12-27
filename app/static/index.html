@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>K3Cloud 报表助手</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- 登录页 -->
+<div id="login-view" class="login-view hidden">
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="login-logo">K3</div>
+    <h1>K3Cloud 报表助手</h1>
+    <p class="muted">AI 只读数据字典生成 SQL，业务数据留在本地</p>
+    <label>用户名
+      <input id="login-username" name="username" autocomplete="username" required>
+    </label>
+    <label>密码
+      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <div id="login-error" class="alert error hidden"></div>
+    <button type="submit" class="btn primary block" id="login-submit">登录</button>
+  </form>
+</div>
+
+<!-- 主界面 -->
+<div id="app-view" class="hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand"><span class="brand-mark">K3</span>报表助手</div>
+      <nav id="nav" class="nav"></nav>
+    </div>
+    <div class="userbox">
+      <span id="db-badge" class="pill muted-pill">加载中…</span>
+      <span id="user-name" class="user-name"></span>
+      <span id="user-role" class="pill"></span>
+      <button id="btn-change-pwd" class="btn ghost small" type="button">修改密码</button>
+      <button id="btn-logout" class="btn ghost small" type="button">退出</button>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- 生成报表 -->
+    <section id="view-generate" class="view">
+      <div class="card">
+        <h2>生成报表</h2>
+        <p class="muted">描述你需要的报表，AI 只读取数据字典生成 SQL，查询与导出都在本地完成。</p>
+        <label>报表需求
+          <textarea id="gen-requirement" rows="4" placeholder="例如：查询 2026 年 1 月已审核的销售订单明细，包含单据编号、客户名称、物料名称、数量、含税金额"></textarea>
+        </label>
+        <label>限定表（可选，逗号分隔；填写后直接使用这些表，不再由 AI 选表）
+          <input id="gen-hints" placeholder="如：T_SAL_ORDER,T_SAL_ORDERENTRY">
+        </label>
+        <div class="actions">
+          <button id="btn-generate" class="btn primary" type="button">生成 SQL</button>
+          <label class="checkbox-label actions-check">
+            <input id="gen-force" type="checkbox"> 强制重新生成
+          </label>
+          <label class="checkbox-label actions-check">
+            <input id="gen-incremental" type="checkbox"> 基于当前 SQL 增量修改（以编辑框现有 SQL 为基线，只允许增改）
+          </label>
+          <span id="gen-status" class="status-text"></span>
+        </div>
+        <div id="gen-error" class="alert error hidden"></div>
+        <details class="ro-sql">
+          <summary>按字段清单找表（确定性匹配，不调用大模型）</summary>
+          <p class="muted">输入需要的字段，逗号或顿号分隔；支持英文字段名（不分大小写）或中文说明，也可写 表名.字段名。结果直接来自本地数据字典，每次完全一致。</p>
+          <label>字段清单
+            <textarea id="find-fields" rows="2" placeholder="例如：FBILLNO, FCUSTID, FMATERIALID 或 单据编号、客户名称、物料名称"></textarea>
+          </label>
+          <div class="actions">
+            <button id="btn-find-tables" class="btn ghost" type="button">查找包含这些字段的表</button>
+            <span id="find-status" class="status-text"></span>
+          </div>
+          <div id="find-msg" class="alert hidden"></div>
+          <div id="find-result" class="find-result"></div>
+        </details>
+      </div>
+
+      <div id="clarify-card" class="card hidden">
+        <h2>需要您确认日期字段</h2>
+        <p class="muted">只有日期字段口径需要您确认；金额、数量、单据状态、名称等业务口径由系统根据 K3Cloud 表间关系和业务逻辑自动确定。请选择正确的日期口径后继续分析。</p>
+        <div id="clarify-body"></div>
+        <div id="clarify-error" class="alert error hidden"></div>
+        <div class="actions">
+          <button id="btn-clarify-submit" class="btn primary" type="button">提交回答并继续分析</button>
+          <span id="clarify-status" class="status-text"></span>
+        </div>
+      </div>
+
+      <div id="plan-card" class="card hidden">
+        <h2>口径确认（请确认后生成 SQL）</h2>
+        <p class="muted">大模型已先与数据字典核对表结构并给出下面的口径方案，尚未生成 SQL。确认无误后点击“确认口径并生成 SQL”。</p>
+        <div id="plan-body"></div>
+        <div class="actions">
+          <button id="btn-plan-confirm" class="btn primary" type="button">确认口径并生成 SQL</button>
+          <span id="plan-status" class="status-text"></span>
+        </div>
+        <div id="plan-error" class="alert error hidden"></div>
+      </div>
+
+      <div id="gen-result" class="card hidden">
+        <h2>AI 生成结果</h2>
+        <div id="gen-analysis" class="analysis"></div>
+        <div class="tags-row"><span class="muted">涉及表：</span><span id="gen-tables" class="tag-list"></span></div>
+        <label>SQL（可手工修改后再执行；支持只读 SELECT，或仅操作 # 临时表（tempdb）的分步批次，最后一条须为 SELECT，正式表禁止任何写入）
+          <textarea id="gen-sql" rows="12" class="mono" spellcheck="false"></textarea>
+        </label>
+        <div class="actions">
+          <button id="btn-execute" class="btn primary" type="button">确认并执行查询</button>
+          <button id="btn-fix" class="btn ghost hidden" type="button">让 AI 修复</button>
+          <label class="actions-check">查询超时（秒）
+            <input id="exec-timeout" type="number" min="5" max="1800" step="5" value="600" class="timeout-input">
+          </label>
+          <span id="exec-status" class="status-text"></span>
+        </div>
+        <div id="exec-error" class="alert error hidden"></div>
+      </div>
+
+      <div id="result-card" class="card hidden">
+        <div class="result-head">
+          <div>
+            <h2>查询结果</h2>
+            <span id="result-meta" class="muted"></span>
+          </div>
+          <div class="actions">
+            <a id="btn-export-excel" class="btn ghost" href="#" download>导出 Excel</a>
+            <a id="btn-export-csv" class="btn ghost" href="#" download>导出 CSV</a>
+          </div>
+        </div>
+        <div id="result-warning" class="alert warn hidden"></div>
+        <div class="table-wrap">
+          <table id="result-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 数据字典 -->
+    <section id="view-metadata" class="view hidden">
+      <div class="card">
+        <div class="result-head">
+          <div>
+            <h2>数据字典</h2>
+            <div id="meta-status" class="muted"></div>
+          </div>
+          <div class="actions">
+            <button id="btn-refresh-meta" class="btn primary admin-only" type="button">刷新采集数据字典</button>
+          </div>
+        </div>
+        <div id="meta-error" class="alert error hidden"></div>
+      </div>
+      <div class="card">
+        <h3>已采集账套</h3>
+        <p class="muted">数据字典按「服务器实例 + 数据库」隔离保存。切换账套后只读取当前账套字典，刷新采集仅重建当前账套并保留人工标注。</p>
+        <div id="meta-sources" class="muted">加载中…</div>
+      </div>
+      <div class="dict-layout">
+        <div class="card dict-left">
+          <input id="meta-search" placeholder="搜索表名 / 字段名 / 中文说明">
+          <div id="meta-table-list" class="table-list"></div>
+        </div>
+        <div class="card dict-right" id="meta-detail">
+          <p class="muted">点击左侧表名查看字段结构。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 运行日志 -->
+    <section id="view-logs" class="view hidden">
+      <div class="card">
+        <div class="result-head">
+          <div>
+            <h2>运行日志</h2>
+            <div class="muted">记录 SQL 生成、SQL 查询执行、数据字典采集等运行阶段与耗时，便于查看长时间运行任务的进度；不记录任何业务查询结果数据。普通用户仅能看到自己的运行日志。</div>
+          </div>
+          <div class="actions">
+            <label class="checkbox-label actions-check">
+              <input id="logs-auto" type="checkbox" checked> 自动刷新（2 秒）
+            </label>
+            <button id="btn-logs-refresh" class="btn ghost" type="button">立即刷新</button>
+            <button id="btn-logs-clear" class="btn danger admin-only" type="button">清空日志</button>
+          </div>
+        </div>
+        <div class="logs-filter">
+          <label>任务类型
+            <select id="logs-category">
+              <option value="">全部</option>
+              <option value="查询执行">查询执行</option>
+              <option value="SQL生成">SQL生成</option>
+              <option value="口径确认">口径确认</option>
+              <option value="SQL修复">SQL修复</option>
+              <option value="数据字典">数据字典</option>
+            </select>
+          </label>
+        </div>
+        <div id="logs-error" class="alert error hidden"></div>
+        <div class="table-wrap logs-wrap">
+          <table id="logs-table">
+            <thead>
+              <tr><th>时间</th><th>用户</th><th>类型</th><th>状态</th><th>耗时</th><th>运行过程</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="logs-empty" class="muted hidden">暂无运行日志。</p>
+      </div>
+    </section>
+
+    <!-- 系统配置（管理员） -->
+    <section id="view-config" class="view hidden">
+      <div class="card">
+        <h2>数据库连接（ODBC）</h2>
+        <p class="muted">连接金蝶云星空后台 SQL Server 数据库，并指定要接入的数据库实体（账套库）。</p>
+        <p class="perm-hint">首次使用：请填写数据库管理员账号（如 sa）和密码后点击「保存连接」。系统会在后台自动创建（或校验）只读账号并切换到只读连接，界面只提示创建是否成功；成功后连接账号与密码将锁定不可编辑，如需重新录入管理员账号请点击「恢复」。日常查询与报表始终使用只读账号（仅 db_datareader 角色）。</p>
+        <div class="form-grid">
+          <label>ODBC 驱动
+            <select id="cfg-driver"></select>
+          </label>
+          <label>服务器地址
+            <input id="cfg-server" placeholder="如：127.0.0.1 或 192.168.1.10\K3SQL">
+          </label>
+          <label>数据库实体
+            <select id="cfg-database">
+              <option value="">请先获取数据库列表或保留当前</option>
+            </select>
+          </label>
+          <label>用户名
+            <input id="cfg-username" placeholder="SQL 登录账号（建议使用只读账号）">
+          </label>
+          <label>密码
+            <input id="cfg-password" type="password" placeholder="留空表示不修改已保存密码">
+          </label>
+          <label class="checkbox-label">
+            <input id="cfg-trusted" type="checkbox"> 使用 Windows 身份验证
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-db-list" class="btn ghost" type="button">获取数据库列表</button>
+          <button id="btn-odbc-test" class="btn ghost" type="button">测试连接</button>
+          <button id="btn-odbc-save" class="btn primary" type="button">保存连接</button>
+          <button id="btn-odbc-restore" class="btn ghost hidden" type="button">恢复（重新录入管理员账号）</button>
+          <span id="odbc-status" class="status-text"></span>
+        </div>
+        <div id="odbc-msg" class="alert hidden"></div>
+        <div id="odbc-perm" class="perm-box hidden"></div>
+      </div>
+
+      <div class="card">
+        <h2>大模型 API（DeepSeek）</h2>
+        <p class="muted">用于把报表需求翻译成 T-SQL。AI 只会收到数据字典（表结构），不会收到任何业务数据。</p>
+        <div class="form-grid">
+          <label>Base URL
+            <input id="cfg-llm-base" placeholder="https://api.deepseek.com">
+          </label>
+          <label>模型名称
+            <input id="cfg-llm-model" placeholder="deepseek-chat">
+          </label>
+          <label>API Key
+            <input id="cfg-llm-key" type="password" placeholder="留空表示不修改已保存的 Key">
+          </label>
+          <label>温度（0~1，越小越稳定）
+            <input id="cfg-llm-temp" type="number" min="0" max="1" step="0.1" value="0">
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-llm-test" class="btn ghost" type="button">测试连接</button>
+          <button id="btn-llm-save" class="btn primary" type="button">保存配置</button>
+          <span id="llm-status" class="status-text"></span>
+        </div>
+        <div id="llm-msg" class="alert hidden"></div>
+      </div>
+
+      <div class="card">
+        <h2>历史记录与清理</h2>
+        <p class="muted">查询历史只记录需求描述、SQL、耗时和行数，不保存任何查询结果数据；超过保留天数的记录会自动清理。</p>
+        <div class="form-grid">
+          <label>历史保留天数（1 ~ 3650）
+            <input id="cfg-history-days" type="number" min="1" max="3650" step="1" value="60">
+          </label>
+          <label class="checkbox-label">
+            <input id="cfg-history-req" type="checkbox" checked> 记录需求描述原文（取消勾选后只保存 SQL）
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-history-save" class="btn primary" type="button">保存设置</button>
+          <button id="btn-history-clear" class="btn danger" type="button">清空历史记录</button>
+          <span id="history-count" class="status-text"></span>
+        </div>
+        <div id="history-msg" class="alert hidden"></div>
+      </div>
+    </section>
+
+    <!-- 用户管理（管理员） -->
+    <section id="view-users" class="view hidden">
+      <div class="card">
+        <h2>新增用户</h2>
+        <div class="form-grid four">
+          <label>用户名
+            <input id="new-user-username" placeholder="登录用户名">
+          </label>
+          <label>显示名称
+            <input id="new-user-display" placeholder="可选">
+          </label>
+          <label>初始密码
+            <input id="new-user-password" type="password" placeholder="至少 6 位">
+          </label>
+          <label>角色
+            <select id="new-user-role">
+              <option value="user">普通用户</option>
+              <option value="admin">管理员</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-create-user" class="btn primary" type="button">创建用户</button>
+          <span id="user-status" class="status-text"></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>用户列表</h2>
+        <div class="table-wrap">
+          <table id="users-table">
+            <thead>
+              <tr><th>用户名</th><th>显示名称</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 修改密码弹窗 -->
+<div id="pwd-modal" class="modal hidden">
+  <form id="pwd-form" class="modal-card">
+    <h2>修改密码</h2>
+    <label>原密码
+      <input id="pwd-old" type="password" autocomplete="current-password" required>
+    </label>
+    <label>新密码
+      <input id="pwd-new" type="password" autocomplete="new-password" required minlength="6">
+    </label>
+    <label>确认新密码
+      <input id="pwd-confirm" type="password" autocomplete="new-password" required minlength="6">
+    </label>
+    <div id="pwd-error" class="alert error hidden"></div>
+    <div class="actions right">
+      <button type="button" id="pwd-cancel" class="btn ghost">取消</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
